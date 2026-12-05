@@ -1,6 +1,6 @@
 ---
 name: edueditor-math
-description: 在 Windows 桌面版 EduEditor（界面显示 EduEditer V208）中录入、排版和核对数学题、答案与解答，使用原生公式和符号，保存为可编辑的 .wsd 文档。
+description: 在 Windows 桌面版 EduEditor（界面显示 EduEditer V208）中录入、排版和核对数学题、答案与解答，并绘制平面几何、立体几何（含斜二测虚线与顶点字母标注）及函数矢量配图，使用原生公式和矢量图元文件，保存为可编辑的 .wsd 文档。
 ---
 
 # EduEditor 数学题录入
@@ -47,3 +47,11 @@ description: 在 Windows 桌面版 EduEditor（界面显示 EduEditer V208）中
 ## 批量录入
 
 对符合已验证界面布局的空白文字页，可以使用随技能保存的 PowerShell 脚本；先读[自动录入约定](references/automation.md)。脚本只支持独立成段的方程组与无横线的空位；照修订版做行内方程组、填空横线或对齐续式时，不要直接把脚本输出当作成稿。已有文档的局部修改用手工流程。脚本不设置字体、不保存文档，也不代替逐行校对。
+
+## 几何与函数矢量配图
+
+题目需要平面几何图（三角形、圆、切线、垂线高线、直角符号、角度弧、坐标系与函数曲线）或立体几何图（正方体、长方体、三棱柱、三棱锥、正四棱锥、圆柱、圆锥、球体，含斜二测遮挡虚线、半虚线椭圆、辅助线与 `Times New Roman` 斜体顶点字母/下标）时，使用随技能提供的 [figure.py](scripts/figure.py) 将声明式 JSON 编成矢量 EMF 并粘贴到 EduEditor，详见[几何与函数矢量配图指南](references/figures.md)。
+
+1. 先按题意编写 JSON 图形描述并生成 `.emf`，必要时渲染预览图核对顶点字母无重叠、虚实线关系与原题一致。
+2. 确认 EduEditor 处于目标「文字页」且光标在待插图位置，执行 `python scripts/figure.py spec.json --out fig.emf --paste --title "<窗口标题>"` 将矢量图直接粘贴进文档。
+3. 粘贴后确认已退出活动图形容器（底部状态栏回到「常规」而非「绘图」），再继续输入正文或粘贴下一张图。
