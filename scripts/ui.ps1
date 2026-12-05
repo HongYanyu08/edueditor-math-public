@@ -1,4 +1,4 @@
-Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+﻿Add-Type -AssemblyName System.Windows.Forms,System.Drawing
 Add-Type @"
 using System;
 using System.Collections.Generic;
@@ -30,7 +30,7 @@ public static class UI {
  static void Mods(List<Input> inputs,int mod,bool up) { uint f=up?2u:0u; if((mod&1)>0)Add(inputs,16,0,f);if((mod&2)>0)Add(inputs,17,0,f);if((mod&4)>0)Add(inputs,18,0,f); }
  public static void Text(string s) { var inputs=new List<Input>(); foreach(char ch in s) Tap(inputs,0,ch,4); Flush(inputs); }
  public static void Ascii(string s) { var inputs=new List<Input>(); var layout=LoadKeyboardLayout("00000409",0); foreach(char ch in s) { var pair=VkKeyScanEx(ch,layout); if(pair==-1)throw new Exception(ch.ToString()); var mod=pair>>8; Mods(inputs,mod,false);Tap(inputs,pair&255,0,0);Mods(inputs,mod,true); } Flush(inputs); }
- public static void Click(int x,int y,bool right=false) { SetCursorPos(x,y); Thread.Sleep(18); mouse_event(right?8:2,0,0,0,IntPtr.Zero);mouse_event(right?16:4,0,0,0,IntPtr.Zero); }
+ public static void Click(int x,int y,bool right=false) { SetCursorPos(x,y); Thread.Sleep(30); mouse_event(right?8:2,0,0,0,IntPtr.Zero); Thread.Sleep(25); mouse_event(right?16:4,0,0,0,IntPtr.Zero); }
  public static string Title(IntPtr hwnd) { var text=new System.Text.StringBuilder(1024); GetWindowText(hwnd,text,text.Capacity); return text.ToString(); }
 }
 "@
