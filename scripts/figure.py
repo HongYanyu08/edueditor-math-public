@@ -401,10 +401,24 @@ def _read_braced(s, i):
     return s[i:i + 1], i + 1
 
 
+_UPRIGHT_FUNCS = (
+    "arcsin", "arccos", "arctan", "sin", "cos", "tan", "cot", "sec", "csc",
+    "log", "ln", "lg", "lim", "max", "min", "Rt",
+)
+
+
 def _parse_tokens(text):
     """把标签字符串解析为结构化节点，支持 _ / ^ / ' / «a|b» / \\frac{a}{b} / √ / \\sqrt / \\vec。"""
     nodes, i = [], 0
     while i < len(text):
+        fn_hit = next((fn for fn in _UPRIGHT_FUNCS if text.startswith(fn, i)), None)
+        if fn_hit and (i == 0 or not text[i - 1].isalpha()):
+            if nodes and nodes[-1][0] == "txt" and nodes[-1][2] == "rm":
+                nodes[-1] = ("txt", nodes[-1][1] + fn_hit, "rm")
+            else:
+                nodes.append(("txt", fn_hit, "rm"))
+            i += len(fn_hit)
+            continue
         if text[i] == "«":
             end = text.index("»", i)
             num, den = text[i + 1:end].split("|", 1)

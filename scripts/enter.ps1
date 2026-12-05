@@ -49,8 +49,10 @@ function Init-Font {
   Ribbon 'text'
   if((ColorAt 475 102) -ne 'ffffffff'){ Click 475 100; Start-Sleep -Milliseconds 100 }
   Click 495 140; Start-Sleep -Milliseconds 100
-  Click 1015 105; Start-Sleep -Milliseconds 160
-  Click 860 142; Start-Sleep -Milliseconds 120
+  Click 1066 105; Start-Sleep -Milliseconds 220
+  if((ColorAt 1000 180) -ne 'ffffffff'){ throw 'Font dropdown did not open at (1066,105)' }
+  Click 860 142; Start-Sleep -Milliseconds 140
+  Click 850 330; Start-Sleep -Milliseconds 120
 }
 function Ensure-BracketsExpanded {
   Ribbon 'formula'
