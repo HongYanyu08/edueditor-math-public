@@ -4,6 +4,8 @@ param(
   [Parameter(Mandatory,ParameterSetName='Entry')][string]$ExpectedTitle,
   [Parameter(ParameterSetName='Entry')][string]$AuditImage,
   [Parameter(ParameterSetName='Entry')][switch]$InitFont,
+  [Parameter(ParameterSetName='Entry')][string]$SavePath,
+  [Parameter(ParameterSetName='Entry')][switch]$Overwrite,
   [Parameter(Mandatory,ParameterSetName='Check')][switch]$CheckOnly
 )
 $ErrorActionPreference='Stop'
@@ -36,7 +38,7 @@ function ColorAt([int]$x,[int]$y){
 }
 function Ribbon([string]$name) {
   Confirm-Document
-  $tabX=switch($name){ 'text'{135} 'formula'{773} 'symbols'{856} }
+  $tabX=switch($name){ 'text'{135} 'style'{614} 'formula'{773} 'symbols'{856} }
   for($attempt=0;$attempt -lt 4;$attempt++){
     if((ColorAt $tabX 49) -eq 'fffafafa'){ return }
     Click ($tabX+24) 60
@@ -46,6 +48,19 @@ function Ribbon([string]$name) {
   if((ColorAt $tabX 49) -ne 'fffafafa'){ throw "Ribbon not active: $name" }
 }
 function Init-Font {
+  Ribbon 'style'
+  Click 1646 100; Start-Sleep -Milliseconds 250
+  $styleDlg = Dialog '文字样式'
+  $qBtn = $styleDlg.FindFirst([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,'快速配置...'))
+  if(!$qBtn){ throw 'Missing 快速配置... button' }
+  Click-Control $qBtn; Start-Sleep -Milliseconds 220
+  $quickDlg = Dialog '快速设置'
+  $cb = Control $quickDlg '5013'
+  $idx = [UI]::SetTextMessage([IntPtr]$cb.Current.NativeWindowHandle, 0x014D, [IntPtr](-1), 'Times New Roman')
+  if($idx.ToInt64() -lt 0){ throw 'Times New Roman not found in 快速设置 font list' }
+  Click-Control (Control $quickDlg '1'); Start-Sleep -Milliseconds 150
+  Click-Control (Control $styleDlg '1'); Start-Sleep -Milliseconds 180
+
   Ribbon 'text'
   if((ColorAt 475 102) -ne 'ffffffff'){ Click 475 100; Start-Sleep -Milliseconds 100 }
   Click 495 140; Start-Sleep -Milliseconds 100
@@ -58,6 +73,13 @@ function Ensure-BracketsExpanded {
   Ribbon 'formula'
   if((ColorAt 200 90) -ne 'ffffffff'){
     Click 42 158
+    Start-Sleep -Milliseconds 160
+  }
+}
+function Ensure-RootsExpanded {
+  Ensure-BracketsExpanded
+  if((ColorAt 688 90) -ne 'ffffffff'){
+    Click 625 158
     Start-Sleep -Milliseconds 160
   }
 }
@@ -147,7 +169,7 @@ function Render([string]$line,[switch]$Validate,[switch]$MathOnly){
       $radBody = Find-BalancedGroup $remaining 1 '(' ')'
       $consumed = 2 + $radBody.Length + 1
       if($Validate){ Render $radBody -Validate -MathOnly }
-      else { MathOn; Ensure-BracketsExpanded; Click 678 105; Start-Sleep -Milliseconds 120; Render $radBody -MathOnly; Key 9; Start-Sleep -Milliseconds 80 }
+      else { MathOn; Ensure-RootsExpanded; Click 678 105; Start-Sleep -Milliseconds 120; Render $radBody -MathOnly; Key 9; Start-Sleep -Milliseconds 80 }
     }
     elseif($remaining.StartsWith('vec(')){
       $vecBody = Find-BalancedGroup $remaining 3 '(' ')'
@@ -271,10 +293,19 @@ if($CheckOnly){
   $py = Resolve-Python
   foreach($e in $entries | Where-Object Figure){
     $tmp = Join-Path $env:TEMP ("ee-chk-{0}.emf" -f $e.Number)
-    & $py (Join-Path $PSScriptRoot 'figure.py') $e.Figure --out $tmp | Out-Null
-    if($LASTEXITCODE -ne 0){ throw "Draft line $($e.Number): figure.py failed on $($e.Figure)" }
+    & $py (Join-Path $PSScriptRoot 'figure.py') $e.Figure --out $tmp --strict | Out-Null
+    if($LASTEXITCODE -ne 0){ throw "Draft line $($e.Number): figure.py failed or overlap detected on $($e.Figure)" }
   }
   "Validated $($lines.Count) draft lines; no window input sent."; return
+}
+if($SavePath){
+  $SavePath=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($SavePath)
+  if([IO.Path]::GetExtension($SavePath) -ne '.wsd' -or !(Test-Path -LiteralPath (Split-Path $SavePath) -PathType Container)){
+    throw 'SavePath must be a .wsd path in an existing directory.'
+  }
+  if((Test-Path -LiteralPath $SavePath) -and !$Overwrite){
+    throw "SavePath already exists (pass -Overwrite to replace): $SavePath"
+  }
 }
 if($AuditImage){
   $AuditImage=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($AuditImage)
@@ -320,4 +351,23 @@ foreach($entry in $entries){
 }
 Start-Sleep -Milliseconds 400
 Confirm-Document
+if($SavePath){
+  if($Overwrite -and (Test-Path -LiteralPath $SavePath)){ Remove-Item -LiteralPath $SavePath -Force }
+  Key 83 2
+  $saveDlg = Dialog '另存为'
+  $fnBox = Control $saveDlg '1001'
+  Click-Control $fnBox; Start-Sleep -Milliseconds 100
+  [UI]::Key(65, 2); Start-Sleep -Milliseconds 50
+  [UI]::Text($SavePath); Start-Sleep -Milliseconds 120
+  [UI]::Key(13)
+  for($w=0; $w -lt 40; $w++){
+    Start-Sleep -Milliseconds 100
+    if((Test-Path -LiteralPath $SavePath) -and ([UI]::GetForegroundWindow() -eq $editorWindow)){ break }
+  }
+  if(!(Test-Path -LiteralPath $SavePath) -or (Get-Item -LiteralPath $SavePath).Length -le 0){
+    throw "Save failed: $SavePath not created."
+  }
+  $ExpectedTitle = [UI]::Title($editorWindow)
+  "Saved document: $SavePath ($ExpectedTitle)"
+}
 if($AuditImage){ Save-AuditImage $AuditImage }

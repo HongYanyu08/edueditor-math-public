@@ -48,12 +48,13 @@ description: 在 Windows 桌面版 EduEditor（界面显示 EduEditer V208）中
 
 ## 批量录入
 
-对符合已验证界面布局的空白文字页，可以使用随技能保存的 PowerShell 脚本（`.ps1` 已带 UTF-8 BOM，兼容 Windows PowerShell 5.1 与 PowerShell 7）；先读[自动录入约定](references/automation.md)。脚本支持 `-InitFont` 自动设宋体、行内方程组 `@isystem{...}`、连续答题横线 `@line`、根式/绝对值/上下标/分式、常用运算符/几何/集合/希腊符号，以及 `@figure` / `@figure[right]` 图文混排插图；续行等号对齐与数字 `Times New Roman` 快速配置仍建议人工核对，且脚本不自动保存文档。
+对符合已验证界面布局的空白文字页，可以使用随技能保存的 PowerShell 脚本（`.ps1` 已带 UTF-8 BOM，兼容 Windows PowerShell 5.1 与 PowerShell 7）；先读[自动录入约定](references/automation.md)。脚本支持 `-InitFont` 自动配置「宋体」与数学 `Times New Roman`、`-SavePath` 自动另存为 `.wsd`、行内方程组 `@isystem{...}`、连续答题横线 `@line`、根式/绝对值/上下标/分式、常用运算符/几何/集合/希腊符号，以及 `@figure` / `@figure[right]` 图文混排插图；续行等号对齐仍建议人工核对，且录入后务必打开/预览核对公式。
 
 ## 几何与函数矢量配图
 
-题目需要平面几何图（三角形、圆、切线、垂线高线、直角符号、角度弧、坐标系、函数曲线、阴影/斜线填充区域、椭圆/双曲线/抛物线）或立体几何图（正方体、长方体、三棱柱、三棱锥、正四棱锥、圆柱、圆锥、球体，以及任意凸多面体 `polyhedron` 自动遮挡消隐与斜线截面）时，使用随技能提供的 [figure.py](scripts/figure.py) 将声明式 JSON 编成矢量 EMF 并粘贴到 EduEditor，详见[几何与函数矢量配图指南](references/figures.md)。
+题目需要平面几何图（三角形、圆、切线、垂线高线、直角符号、角度弧、扇形/弓形、坐标系、函数曲线、分段函数空心点 `open_dot`、带箭头线段、阴影/斜线填充区域、椭圆/双曲线/抛物线）或立体几何图（正方体、长方体、三棱柱、三棱锥、正四棱锥、圆柱、圆锥、球体，以及任意凸多面体 `polyhedron` 自动遮挡消隐与斜线截面）时，使用随技能提供的 [figure.py](scripts/figure.py) 将声明式 JSON 编成矢量 EMF 并粘贴到 EduEditor，详见[几何与函数矢量配图指南](references/figures.md)。
 
-1. 先按题意编写 JSON 图形描述并生成 `.emf`，必要时渲染预览图核对顶点字母无重叠、虚实线关系与原题一致。
-2. 确认 EduEditor 处于目标「文字页」且光标在待插图位置，执行 `python scripts/figure.py spec.json --out fig.emf --paste [--wrap inline|right|left] [--title "<窗口标题>"]` 将矢量图直接粘贴进文档（`--wrap right` 可自动设为「左绕型 + 右侧对齐」实现标准左文右图）。
-3. 粘贴后确认已退出活动图形容器（底部状态栏回到「常规」而非「绘图」），再继续输入正文或粘贴下一张图。
+1. **标注零重合规范**：所有顶点字母、坐标刻度、角度与函数标注**不得与实线、虚线、函数曲线、坐标轴或其他标注重合**。`figure.py` 默认启用 24 方向多半径防碰撞避让及阴影区自动留白遮罩（halo），并可用 `--strict` 强制零碰撞校验；若某标注仍贴线，应微调 `label_dirs` 或 `offset` 直至 `--strict` 无告警再粘贴。
+2. 先按题意编写 JSON 图形描述并生成 `.emf`（右绕图建议 `--width-mm 48` 左右以免挤压正文），必要时渲染预览图核对顶点字母无重叠、虚实线关系与原题一致。
+3. 确认 EduEditor 处于目标「文字页」且光标在待插图位置，执行 `python scripts/figure.py spec.json --out fig.emf --paste [--wrap inline|right|left] [--width-mm 48] [--strict] [--title "<窗口标题>"]` 将矢量图直接粘贴进文档（`--wrap right` 会自动设为「左绕型 + 右侧对齐」并默认限宽 48 mm）。
+4. 粘贴后确认已退出活动图形容器（底部状态栏回到「常规」而非「绘图」），再继续输入正文或粘贴下一张图。

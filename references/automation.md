@@ -5,8 +5,8 @@
 ## 准备与执行
 
 1. 仅打开一个 EduEditer V208 实例。将主显示器设为已验证的布局：分辨率 `2560×1600`，工作区 `(0,0)` 至 `2560×1528`。最大化软件，确保完整显示「文字」「公式」「符号」栏，文档缩放 `100%`。坐标与工具栏布局有关；分辨率相同但界面布局不同时也不要运行。
-2. 新建空白「文字页」，将光标放在文档起点并切到英语（美国）键盘。可在运行脚本时加 `-InitFont` 自动取消「自动」、切到「常规」并设中文字体为「宋体」（数学数字字体 `Times New Roman` 仍按 `SKILL.md` 从「样式 → 文字 → 快速配置…」确认）。运行期间不要点击其他地方、拖动窗口或切换标签页。
-3. 将题稿保存成 UTF-8 文本。先运行 `-CheckOnly` 校验语法（不会操作窗口）；正式运行时填写目标文档的准确窗口标题（例如 `Editer - [新建文档7]`）；`-AuditImage` 可选，目录须存在且 PNG 文件不能已存在。
+2. 新建空白「文字页」，将光标放在文档起点并切到英语（美国）键盘。运行脚本时加 `-InitFont` 可自动通过「样式 → 文字 → 快速配置…」将数学字体设为 `Times New Roman`，并取消「自动」、切到「常规」、将中文字体设为「宋体」。运行期间不要点击其他地方、拖动窗口或切换标签页。
+3. 将题稿保存成 UTF-8 文本。先运行 `-CheckOnly` 校验语法（含 `--strict` 配图标注零重合检查，不会操作窗口）；正式运行时填写目标文档的准确窗口标题（例如 `Editer - [新建文档7]`）；可选 `-SavePath "xxx.wsd"`（加 `-Overwrite` 可覆盖）在录入后自动另存为 `.wsd`，`-AuditImage` 可选保存核对截图。
 
 ```powershell
 $configRoot = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
@@ -14,7 +14,7 @@ $skill = Join-Path $configRoot 'skills\edueditor-math'
 $scriptPath = Join-Path $skill 'scripts\enter.ps1'
 $draft = Join-Path $skill 'references\sample.txt'
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File $scriptPath -InputPath $draft -CheckOnly
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File $scriptPath -InputPath $draft -ExpectedTitle 'Editer - [新建文档7]' -InitFont -AuditImage '.\edueditor-audit.png'
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File $scriptPath -InputPath $draft -ExpectedTitle 'Editer - [新建文档7]' -InitFont -SavePath '.\output.wsd' -Overwrite -AuditImage '.\edueditor-audit.png'
 ```
 
 注意：脚本只检查目标窗口标题与若干界面条件，不检查文档是否为空或光标是否在起点。若中途报错，先检查已录入的部分，不要在有内容的页面重新跑整稿。录入后请逐行核对，再手动保存 `.wsd`。

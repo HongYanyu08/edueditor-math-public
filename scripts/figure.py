@@ -1,10 +1,11 @@
 """EduEditor 几何/函数图生成器：JSON 描述 -> 增强型图元文件 (EMF)，可选直接粘贴进 EduEditor。
 
 用法：
-  python figure.py spec.json --out fig.emf [--paste] [--wrap inline|right|left] [--title "Editer - [新建文档1]"]
+  python figure.py spec.json --out fig.emf [--paste] [--wrap inline|right|left] [--width-mm 48] [--strict] [--title "Editer - [新建文档1]"]
 
 坐标单位为毫米，y 轴向上。所有线条（含虚线、曲线、椭圆、剖面阴影线）都按折线/线段手工生成，
-保证任何程序打开 EMF 都显示一致。支持多边形填充与斜线阴影、圆锥曲线预设、分式/根号/向量标注，
+保证任何程序打开 EMF 都显示一致。支持物理宽度归一化、多边形填充与斜线阴影、扇形/空心点/向量箭头、
+圆锥曲线预设、分式/根号/向量标注、24方向多半径标注防碰撞避让、阴影区自动留白遮罩，
 以及任意凸多面体（含斜二测旋转与截面）自动遮挡消隐（HLR）。
 """
 import argparse
@@ -77,7 +78,7 @@ DASH_MM, GAP_MM = 1.6, 1.1
 FONT_MM = 3.6          # 约五号字
 SUB_SCALE = 0.62
 FRAC_SCALE = 0.78
-LABEL_GAP_MM = 2.4
+LABEL_GAP_MM = 2.6
 DEFAULT_FILL_HEX = "#E6E6E6"
 
 
@@ -92,7 +93,7 @@ def parse_colorref(val):
     return r | (g << 8) | (b << 16)
 
 
-# ---------------------------------------------------------------- 几何工具
+# ---------------------------------------------------------------- 几何与碰撞工具
 def dash_polyline(pts, dash=DASH_MM, gap=GAP_MM):
     """把折线按弧长切成若干实线小段。"""
     out, cur, draw, left = [], [pts[0]], True, dash
@@ -159,6 +160,70 @@ def ellipse_pts(cx, cy, rx, ry, a0=0.0, a1=360.0, n=None):
              cy + ry * math.sin(math.radians(a0 + (a1 - a0) * i / n))) for i in range(n + 1)]
 
 
+def point_in_poly(x, y, poly):
+    inside = False
+    n = len(poly)
+    for i in range(n):
+        x1, y1 = poly[i]
+        x2, y2 = poly[(i + 1) % n]
+        if ((y1 > y) != (y2 > y)) and (x < (x2 - x1) * (y - y1) / (y2 - y1) + x1):
+            inside = not inside
+    return inside
+
+
+def _point_seg_dist(px, py, x1, y1, x2, y2):
+    dx, dy = x2 - x1, y2 - y1
+    l2 = dx * dx + dy * dy
+    if l2 <= 1e-12:
+        return math.hypot(px - x1, py - y1)
+    t = max(0.0, min(1.0, ((px - x1) * dx + (py - y1) * dy) / l2))
+    return math.hypot(px - (x1 + t * dx), py - (y1 + t * dy))
+
+
+def _seg_seg_intersect(a1, a2, b1, b2):
+    def ccw(p1, p2, p3):
+        return (p3[1] - p1[1]) * (p2[0] - p1[0]) - (p2[1] - p1[1]) * (p3[0] - p1[0])
+    if max(a1[0], a2[0]) < min(b1[0], b2[0]) or max(b1[0], b2[0]) < min(a1[0], a2[0]):
+        return False
+    if max(a1[1], a2[1]) < min(b1[1], b2[1]) or max(b1[1], b2[1]) < min(a1[1], a2[1]):
+        return False
+    d1 = ccw(a1, a2, b1); d2 = ccw(a1, a2, b2)
+    d3 = ccw(b1, b2, a1); d4 = ccw(b1, b2, a2)
+    if ((d1 > 0 and d2 < 0) or (d1 < 0 and d2 > 0)) and ((d3 > 0 and d4 < 0) or (d3 < 0 and d4 > 0)):
+        return True
+    return (_point_seg_dist(b1[0], b1[1], a1[0], a1[1], a2[0], a2[1]) < 1e-9 or
+            _point_seg_dist(b2[0], b2[1], a1[0], a1[1], a2[0], a2[1]) < 1e-9 or
+            _point_seg_dist(a1[0], a1[1], b1[0], b1[1], b2[0], b2[1]) < 1e-9 or
+            _point_seg_dist(a2[0], a2[1], b1[0], b1[1], b2[0], b2[1]) < 1e-9)
+
+
+def seg_rect_dist(p1, p2, rect):
+    """计算线段 (p1, p2) 到轴对齐矩形 (x0, y0, x1, y1) 的精确欧氏距离（相交或包含返回 0.0）。"""
+    x0, y0, x1, y1 = rect
+    if max(p1[0], p2[0]) >= x0 and min(p1[0], p2[0]) <= x1 and max(p1[1], p2[1]) >= y0 and min(p1[1], p2[1]) <= y1:
+        if (x0 <= p1[0] <= x1 and y0 <= p1[1] <= y1) or (x0 <= p2[0] <= x1 and y0 <= p2[1] <= y1):
+            return 0.0
+        edges = [((x0, y0), (x1, y0)), ((x1, y0), (x1, y1)), ((x1, y1), (x0, y1)), ((x0, y1), (x0, y0))]
+        for e1, e2 in edges:
+            if _seg_seg_intersect(p1, p2, e1, e2):
+                return 0.0
+    d = min(
+        _point_seg_dist(x0, y0, p1[0], p1[1], p2[0], p2[1]),
+        _point_seg_dist(x1, y0, p1[0], p1[1], p2[0], p2[1]),
+        _point_seg_dist(x1, y1, p1[0], p1[1], p2[0], p2[1]),
+        _point_seg_dist(x0, y1, p1[0], p1[1], p2[0], p2[1]),
+    )
+    for px, py in (p1, p2):
+        cx = max(x0, min(px, x1))
+        cy = max(y0, min(py, y1))
+        d = min(d, math.hypot(px - cx, py - cy))
+    return d
+
+
+def rects_overlap(r1, r2):
+    return not (r1[2] <= r2[0] or r2[2] <= r1[0] or r1[3] <= r2[1] or r2[3] <= r1[1])
+
+
 # ---------------------------------------------------------------- 立体投影与自动消隐
 def oblique(x, y, z, k=0.5, ang=45):
     """斜二测：x 向右、y 向纵深（缩短一半、45°）、z 向上。"""
@@ -188,7 +253,6 @@ def _polyhedron_hlr(spec):
     ang = spec.get("ang", 45.0)
     v3 = {name: _rot_xyz(c[0], c[1], c[2], yaw, pitch) for name, c in raw_v.items()}
 
-    # 辅助分点（如棱的中点/三等分点）
     for m_name, pair in spec.get("midpoints", {}).items():
         p1, p2 = v3[pair[0]], v3[pair[1]]
         v3[m_name] = tuple((p1[i] + p2[i]) / 2.0 for i in range(3))
@@ -202,13 +266,11 @@ def _polyhedron_hlr(spec):
     cz = sum(v3[n][2] for n in base_names) / len(base_names)
 
     a_rad = math.radians(ang)
-    # 沿斜二测投影反方向看向物体表面的视线向量 (kx, -1, kz)
     view = (k * math.cos(a_rad), -1.0, k * math.sin(a_rad))
 
     edge_visible = {}
     for face in faces:
         fpts = [v3[n] for n in face]
-        # Newell 法线
         nx = ny = nz = 0.0
         m = len(fpts)
         for i in range(m):
@@ -474,24 +536,97 @@ def _parse_tokens(text):
     return nodes
 
 
+def estimate_nodes_mm(nodes, scale=1.0):
+    """估算数学标注的物理包围盒宽高 (w_mm, h_mm)，用于无碰撞自动避让。"""
+    w = 0.0
+    h = FONT_MM * scale
+    for nd in nodes:
+        tag = nd[0]
+        if tag == "txt":
+            for ch in nd[1]:
+                w += FONT_MM * scale * (0.98 if "\u3400" <= ch <= "\u9fff" else 0.56)
+        elif tag == "script":
+            sc = SUB_SCALE if scale >= 0.99 else SUB_SCALE * FRAC_SCALE
+            w1 = len(nd[1] or "") * FONT_MM * sc * 0.55
+            w2 = len(nd[2] or "") * FONT_MM * sc * 0.55
+            w += max(w1, w2)
+            if nd[1]:
+                h = max(h, FONT_MM * scale * 1.15)
+            if nd[2]:
+                h = max(h, FONT_MM * scale * 1.15)
+        elif tag == "frac":
+            wn, _ = estimate_nodes_mm(nd[1], FRAC_SCALE)
+            wd, _ = estimate_nodes_mm(nd[2], FRAC_SCALE)
+            w += max(wn, wd) + 0.9
+            h = max(h, FONT_MM * 1.85)
+        elif tag == "sqrt":
+            wb, hb = estimate_nodes_mm(nd[1], scale)
+            w += wb + FONT_MM * scale * 0.55
+            h = max(h, hb * 1.12)
+        elif tag == "vec":
+            wb, hb = estimate_nodes_mm(nd[1], scale)
+            w += wb
+            h = max(h, hb * 1.15)
+    return max(w, 1.8), h
+
+
 # ---------------------------------------------------------------- 渲染
 class Fig:
-    def __init__(self, spec):
+    def __init__(self, spec, width_mm=None):
         self.spec = preset(spec)
         self.points = {k: tuple(v) for k, v in self.spec.get("points", {}).items()}
         self.fills = []          # (pts_mm, colorref)
         self.hatches = []        # list of [p1, p2] mm
         self.paths = []          # (list of (x,y) mm, dashed)
+        self.arrowheads = []     # list of [tip, p1, p2] mm (filled triangles)
         self.dots = []
-        self.labels = []         # (text, x, y)
+        self.open_dots = []      # ((x,y), r_mm)
+        self._pending_labels = []  # (text, anchor_xy, pref_offset_xy, allow_move, halo_opt)
+        self.labels = []         # (text, x, y, w_mm, h_mm, halo_opt)
+        self._placed_rects = []  # [(x0, y0, x1, y1)]
+        self._gscale = 1.0
+        target_w = width_mm if width_mm is not None else self.spec.get("width_mm")
+        if target_w:
+            self._compute_gscale(float(target_w))
         self._build()
+
+    def _compute_gscale(self, target_w):
+        """在保持字号/线宽恒定前，先估算纯几何横向跨度并计算等比缩放系数。"""
+        xs = [p[0] for p in self.points.values()]
+        for it in self.spec["items"]:
+            t = it["type"]
+            if t == "seg":
+                for k in ("from", "to"):
+                    if isinstance(it[k], (list, tuple)):
+                        xs.append(it[k][0])
+            elif t == "poly":
+                for p in it["pts"]:
+                    if isinstance(p, (list, tuple)):
+                        xs.append(p[0])
+            elif t in ("circle", "arc", "sector"):
+                c = self.points[it["center"]] if isinstance(it["center"], str) else it["center"]
+                xs += [c[0] - it["r"], c[0] + it["r"]]
+            elif t == "ellipse":
+                c = self.points[it["center"]] if isinstance(it["center"], str) else it["center"]
+                xs += [c[0] - it["rx"], c[0] + it["rx"]]
+            elif t == "axes":
+                xs += [it["xmin"], it["xmax"]]
+            elif t in ("curve", "area"):
+                sx = it.get("scale_x", 1.0)
+                xs += [it["xmin"] * sx, it["xmax"] * sx]
+        if len(xs) >= 2:
+            raw_w = max(xs) - min(xs)
+            if raw_w > 1e-6:
+                self._gscale = target_w / raw_w
 
     def P(self, v):
         if isinstance(v, str):
             if v not in self.points:
                 raise KeyError(f"未定义的点 {v}")
-            return self.points[v]
-        return tuple(v)
+            p = self.points[v]
+        else:
+            p = tuple(v)
+        return (p[0] * self._gscale, p[1] * self._gscale)
 
     def _apply_region(self, poly_pts, it):
         if it.get("fill"):
@@ -502,13 +637,36 @@ class Fig:
             sp = h.get("spacing", 2.0) if isinstance(h, dict) else 2.0
             self.hatches.extend(hatch_polygon(poly_pts, ang, sp))
 
+    def _add_arrowhead(self, tip, deg, size=2.3, style="filled"):
+        a = math.radians(deg)
+        if style == "open":
+            for s in (152, -152):
+                b = a + math.radians(s)
+                self.paths.append(([tip, (tip[0] + size * math.cos(b), tip[1] + size * math.sin(b))], False))
+        else:
+            b1 = a + math.radians(160)
+            b2 = a - math.radians(160)
+            p1 = (tip[0] + size * math.cos(b1), tip[1] + size * math.sin(b1))
+            p2 = (tip[0] + size * math.cos(b2), tip[1] + size * math.sin(b2))
+            self.arrowheads.append([tip, p1, p2])
+
     def _build(self):
+        sc = self._gscale
         auto_labels = self.spec.get("auto_labels", True)
         for it in self.spec["items"]:
             t = it["type"]
             dashed = it.get("style") == "dashed"
             if t == "seg":
-                self.paths.append(([self.P(it["from"]), self.P(it["to"])], dashed))
+                p1, p2 = self.P(it["from"]), self.P(it["to"])
+                self.paths.append(([p1, p2], dashed))
+                arr = it.get("arrow")
+                if arr:
+                    ast = it.get("arrow_style", "filled")
+                    ang = math.degrees(math.atan2(p2[1] - p1[1], p2[0] - p1[0]))
+                    if arr in ("end", "both"):
+                        self._add_arrowhead(p2, ang, style=ast)
+                    if arr in ("start", "both"):
+                        self._add_arrowhead(p1, ang + 180.0, style=ast)
             elif t == "poly":
                 pts = [self.P(p) for p in it["pts"]]
                 self._apply_region(pts, it)
@@ -517,23 +675,30 @@ class Fig:
                 if not it.get("no_stroke", False):
                     self.paths.append((pts, dashed))
             elif t == "circle":
-                c = self.P(it["center"])
-                pts = ellipse_pts(c[0], c[1], it["r"], it["r"])
+                c = self.P(it["center"]); r = it["r"] * sc
+                pts = ellipse_pts(c[0], c[1], r, r)
                 self._apply_region(pts, it)
                 if not it.get("no_stroke", False):
                     self.paths.append((pts, dashed))
             elif t == "ellipse":
-                c = self.P(it["center"])
-                full = ellipse_pts(c[0], c[1], it["rx"], it["ry"])
+                c = self.P(it["center"]); rx = it["rx"] * sc; ry = it["ry"] * sc
+                full = ellipse_pts(c[0], c[1], rx, ry)
                 self._apply_region(full, it)
                 if not it.get("no_stroke", False):
                     if it.get("half_dashed"):
-                        self.paths.append((ellipse_pts(c[0], c[1], it["rx"], it["ry"], 180, 360), False))
-                        self.paths.append((ellipse_pts(c[0], c[1], it["rx"], it["ry"], 0, 180), True))
+                        self.paths.append((ellipse_pts(c[0], c[1], rx, ry, 180, 360), False))
+                        self.paths.append((ellipse_pts(c[0], c[1], rx, ry, 0, 180), True))
                     else:
                         self.paths.append((full, dashed))
+            elif t == "sector":
+                c = self.P(it["center"]); r = it["r"] * sc
+                arc = ellipse_pts(c[0], c[1], r, r, it["start"], it["end"])
+                poly = arc if it.get("mode") == "segment" else [c] + arc
+                self._apply_region(poly, it)
+                if not it.get("no_stroke", False):
+                    self.paths.append((poly + [poly[0]], dashed))
             elif t == "area":
-                sx = it.get("scale_x", 1.0); sy = it.get("scale_y", 1.0)
+                sx = it.get("scale_x", 1.0) * sc; sy = it.get("scale_y", 1.0) * sc
                 env = {k: getattr(math, k) for k in dir(math) if not k.startswith("_")}
                 n = it.get("samples", 120)
                 upper, lower = [], []
@@ -549,8 +714,8 @@ class Fig:
                 if it.get("outline", False):
                     self.paths.append((poly + [poly[0]], dashed))
             elif t == "arc":
-                c = self.P(it["center"])
-                self.paths.append((ellipse_pts(c[0], c[1], it["r"], it["r"], it["start"], it["end"]), dashed))
+                c = self.P(it["center"]); r = it["r"] * sc
+                self.paths.append((ellipse_pts(c[0], c[1], r, r, it["start"], it["end"]), dashed))
             elif t == "right_angle":
                 o, a, b = self.P(it["at"]), self.P(it["p1"]), self.P(it["p2"])
                 s = it.get("size", 2.2)
@@ -571,26 +736,36 @@ class Fig:
                 self.paths.append((ellipse_pts(o[0], o[1], r, r, a0, a1), False))
                 if it.get("text"):
                     mid = math.radians((a0 + a1) / 2)
-                    self.labels.append((it["text"], o[0] + (r + 2.5) * math.cos(mid), o[1] + (r + 2.5) * math.sin(mid)))
+                    self._pending_labels.append((
+                        it["text"], o, ((r + 2.5) * math.cos(mid), (r + 2.5) * math.sin(mid)),
+                        it.get("avoid", True), it.get("halo")
+                    ))
             elif t == "dot":
                 self.dots.append(self.P(it["at"]))
+            elif t == "open_dot":
+                self.open_dots.append((self.P(it["at"]), it.get("r", 0.62)))
             elif t == "axes":
-                x0, x1, y0, y1 = it["xmin"], it["xmax"], it["ymin"], it["ymax"]
-                self.paths.append(([(x0, 0), (x1, 0)], False)); self._arrow((x1, 0), 0)
-                self.paths.append(([(0, y0), (0, y1)], False)); self._arrow((0, y1), 90)
-                self.labels.append((it.get("x_label", "x"), x1 - 0.5, -2.8))
-                self.labels.append((it.get("y_label", "y"), 2.6, y1 - 0.5))
-                self.labels.append((it.get("origin", "O"), -2.4, -2.6))
+                x0, x1, y0, y1 = it["xmin"] * sc, it["xmax"] * sc, it["ymin"] * sc, it["ymax"] * sc
+                self.paths.append(([(x0, 0), (x1, 0)], False)); self._add_arrowhead((x1, 0), 0, style="open")
+                self.paths.append(([(0, y0), (0, y1)], False)); self._add_arrowhead((0, y1), 90, style="open")
+                self._pending_labels.append((it.get("x_label", "x"), (x1, 0), (-0.8, -2.8), True, None))
+                self._pending_labels.append((it.get("y_label", "y"), (0, y1), (2.6, -0.8), True, None))
+                if not ("origin" not in it and "O" in self.points):
+                    self._pending_labels.append((it.get("origin", "O"), (0, 0), (-2.4, -2.6), True, None))
                 for tick in it.get("xticks", []):
-                    pos, lbl = (tick[0], tick[1]) if isinstance(tick, (list, tuple)) else (tick, str(tick).replace("-", "−"))
+                    pos_raw, lbl = (tick[0], tick[1]) if isinstance(tick, (list, tuple)) else (tick, str(tick).replace("-", "−"))
+                    pos = pos_raw * sc
                     self.paths.append(([(pos, 0), (pos, 0.9)], False))
-                    self.labels.append((lbl, pos, -3.2 if "«" in lbl or "\\frac" in lbl else -2.8))
+                    dy = -3.4 if ("«" in lbl or "\\frac" in lbl) else -2.8
+                    self._pending_labels.append((lbl, (pos, 0), (0.0, dy), True, None))
                 for tick in it.get("yticks", []):
-                    pos, lbl = (tick[0], tick[1]) if isinstance(tick, (list, tuple)) else (tick, str(tick).replace("-", "−"))
+                    pos_raw, lbl = (tick[0], tick[1]) if isinstance(tick, (list, tuple)) else (tick, str(tick).replace("-", "−"))
+                    pos = pos_raw * sc
                     self.paths.append(([(0, pos), (0.9, pos)], False))
-                    self.labels.append((lbl, -3.2 if "«" in lbl or "\\frac" in lbl else -2.6, pos))
+                    dx = -3.4 if ("«" in lbl or "\\frac" in lbl) else -2.6
+                    self._pending_labels.append((lbl, (0, pos), (dx, 0.0), True, None))
             elif t == "curve":
-                sx = it.get("scale_x", 1.0); sy = it.get("scale_y", 1.0)
+                sx = it.get("scale_x", 1.0) * sc; sy = it.get("scale_y", 1.0) * sc
                 env = {k: getattr(math, k) for k in dir(math) if not k.startswith("_")}
                 pts, seg = [], []
                 n = it.get("samples", 240)
@@ -612,35 +787,34 @@ class Fig:
                 for s in pts:
                     self.paths.append((s, dashed))
             elif t == "label":
-                x, y = self.P(it["at"])
+                ax, ay = self.P(it["at"])
                 d = it.get("offset")
-                self.labels.append((it["text"], x + (d[0] if d else 0), y + (d[1] if d else 0)))
+                dx, dy = (d[0] * sc, d[1] * sc) if d else (0.0, 0.0)
+                self._pending_labels.append((it["text"], (ax, ay), (dx, dy), it.get("avoid", True), it.get("halo")))
             elif t == "text":
-                x, y = self.P(it["at"])
-                self.labels.append((it["text"], x, y))
+                ax, ay = self.P(it["at"])
+                self._pending_labels.append((it["text"], (ax, ay), (0.0, 0.0), it.get("avoid", False), it.get("halo")))
             else:
                 raise ValueError(f"未知元素类型 {t}")
+
         if auto_labels:
-            self._auto_point_labels()
+            self._queue_auto_point_labels()
+        self._resolve_all_labels()
 
     def _unit(self, o, p):
         d = math.hypot(p[0] - o[0], p[1] - o[1]) or 1
         return ((p[0] - o[0]) / d, (p[1] - o[1]) / d)
 
-    def _arrow(self, tip, deg, size=2.4):
-        a = math.radians(deg)
-        for s in (150, -150):
-            b = a + math.radians(s)
-            self.paths.append(([tip, (tip[0] + size * math.cos(b), tip[1] + size * math.sin(b))], False))
-
-    def _auto_point_labels(self):
+    def _queue_auto_point_labels(self):
         skip = set(self.spec.get("hide_labels", []))
         dirs = self.spec.get("label_dirs", {})
         if not self.points:
             return
-        cx = sum(p[0] for p in self.points.values()) / len(self.points)
-        cy = sum(p[1] for p in self.points.values()) / len(self.points)
-        for name, (x, y) in self.points.items():
+        scaled_pts = {n: self.P(n) for n in self.points}
+        cx = sum(p[0] for p in scaled_pts.values()) / len(scaled_pts)
+        cy = sum(p[1] for p in scaled_pts.values()) / len(scaled_pts)
+        strict_dirs = bool(self.spec.get("strict_label_dirs", False))
+        for name, (x, y) in scaled_pts.items():
             if name in skip or name.startswith("_"):
                 continue
             if name in dirs:
@@ -649,13 +823,96 @@ class Fig:
                 ux, uy = x - cx, y - cy
                 for pts, _ in self.paths:
                     for q in (pts[0], pts[-1]):
-                        if q == (x, y):
+                        if abs(q[0] - x) < 1e-6 and abs(q[1] - y) < 1e-6:
                             other = pts[1] if q == pts[0] else pts[-2]
                             vx, vy = other[0] - x, other[1] - y
                             dl = math.hypot(vx, vy) or 1
                             ux -= vx / dl * 3; uy -= vy / dl * 3
             d = math.hypot(ux, uy) or 1
-            self.labels.append((name, x + ux / d * LABEL_GAP_MM, y + uy / d * LABEL_GAP_MM))
+            w_mm, _ = estimate_nodes_mm(_parse_tokens(name))
+            gap = LABEL_GAP_MM + 0.30 * max(0.0, w_mm - 2.2)
+            self._pending_labels.append((name, (x, y), (ux / d * gap, uy / d * gap), not strict_dirs, None))
+
+    def _obstacle_segs(self):
+        segs = []
+        for pts, _ in self.paths:
+            for p1, p2 in zip(pts, pts[1:]):
+                segs.append((p1, p2))
+        for tri in self.arrowheads:
+            segs += [(tri[0], tri[1]), (tri[1], tri[2]), (tri[2], tri[0])]
+        return segs
+
+    def _solve_label_pos(self, anchor, pref_off, w_mm, h_mm, allow_move, obs_segs, obs_boxes):
+        ax, ay = anchor
+        px, py = ax + pref_off[0], ay + pref_off[1]
+        pad = 0.28
+
+        def rect_at(cx, cy):
+            return (cx - w_mm / 2 - pad, cy - h_mm / 2 - pad, cx + w_mm / 2 + pad, cy + h_mm / 2 + pad)
+
+        def eval_pos(cx, cy):
+            r = rect_at(cx, cy)
+            hits = 0
+            min_d = 999.0
+            for s1, s2 in obs_segs:
+                d = seg_rect_dist(s1, s2, r)
+                if d <= 1e-6:
+                    hits += 1
+                elif d < min_d:
+                    min_d = d
+            rect_hits = sum(1 for pr in self._placed_rects if rects_overlap(r, pr))
+            box_hits = sum(1 for bx in obs_boxes if rects_overlap(r, bx))
+            return r, hits, rect_hits + box_hits, (0.0 if hits else min_d)
+
+        r0, h0, rh0, md0 = eval_pos(px, py)
+        if not allow_move or (h0 == 0 and rh0 == 0 and md0 >= 0.35):
+            return px, py, r0
+
+        base_r = max(math.hypot(pref_off[0], pref_off[1]), 0.5 * math.hypot(w_mm, h_mm) + 1.1)
+        pref_ang = math.atan2(pref_off[1], pref_off[0]) if (pref_off[0] or pref_off[1]) else 0.0
+        best = None
+        radii = ([0.0] if (pref_off[0] == 0 and pref_off[1] == 0) else []) + [
+            base_r, base_r + 1.1, base_r + 2.3, base_r + 3.6
+        ]
+        for rad in radii:
+            angs = [0.0] if rad == 0.0 else [pref_ang + math.radians(k * 15) for k in range(24)]
+            for ang in angs:
+                cx = ax + rad * math.cos(ang)
+                cy = ay + rad * math.sin(ang)
+                r, hits, rh, md = eval_pos(cx, cy)
+                dist_pref = math.hypot(cx - px, cy - py)
+                score = -10000.0 * hits - 15000.0 * rh + min(md, 2.0) * 25.0 - 2.8 * dist_pref
+                if best is None or score > best[0]:
+                    best = (score, cx, cy, r)
+        return best[1], best[2], best[3]
+
+    def _resolve_all_labels(self):
+        obs_segs = self._obstacle_segs()
+        obs_boxes = [(p[0] - 0.75, p[1] - 0.75, p[0] + 0.75, p[1] + 0.75) for p in self.dots]
+        obs_boxes += [(p[0] - r - 0.3, p[1] - r - 0.3, p[0] + r + 0.3, p[1] + r + 0.3) for p, r in self.open_dots]
+        for text, anchor, pref_off, allow_move, halo_opt in self._pending_labels:
+            nodes = _parse_tokens(text)
+            w_mm, h_mm = estimate_nodes_mm(nodes, 1.0)
+            cx, cy, r = self._solve_label_pos(anchor, pref_off, w_mm, h_mm, allow_move, obs_segs, obs_boxes)
+            self._placed_rects.append(r)
+            self.labels.append((text, cx, cy, w_mm, h_mm, halo_opt))
+
+    def check_overlaps(self):
+        """检查最终所有标注是否仍与线段或其它标注碰撞，返回告警字符串列表。"""
+        obs_segs = self._obstacle_segs()
+        warns = []
+        for idx, (text, cx, cy, w_mm, h_mm, _) in enumerate(self.labels):
+            r = (cx - w_mm / 2 - 0.10, cy - h_mm / 2 - 0.10, cx + w_mm / 2 + 0.10, cy + h_mm / 2 + 0.10)
+            for s1, s2 in obs_segs:
+                if seg_rect_dist(s1, s2, r) <= 1e-6:
+                    warns.append(f"标注 '{text}' @ ({cx:.1f},{cy:.1f}) 与线条重合")
+                    break
+            for j in range(idx + 1, len(self.labels)):
+                t2, x2, y2, w2, h2, _ = self.labels[j]
+                r2 = (x2 - w2 / 2 - 0.10, y2 - h2 / 2 - 0.10, x2 + w2 / 2 + 0.10, y2 + h2 / 2 + 0.10)
+                if rects_overlap(r, r2):
+                    warns.append(f"标注 '{text}' 与 '{t2}' 互叠")
+        return warns
 
     # ------------------------------------------------------------ 输出
     def bbox(self):
@@ -664,21 +921,24 @@ class Fig:
             xs += [p[0] for p in pts]; ys += [p[1] for p in pts]
         for pts, _ in self.fills:
             xs += [p[0] for p in pts]; ys += [p[1] for p in pts]
-        for text, x, y in self.labels:
-            w_mm = max(2.5, len(text) * 1.1)
-            h_mm = 3.8 if ("«" in text or "\\frac" in text) else 2.6
-            xs += [x - w_mm, x + w_mm]; ys += [y - h_mm, y + h_mm]
+        for tri in self.arrowheads:
+            xs += [p[0] for p in tri]; ys += [p[1] for p in tri]
+        for _, x, y, w_mm, h_mm, _ in self.labels:
+            xs += [x - w_mm / 2 - 0.6, x + w_mm / 2 + 0.6]
+            ys += [y - h_mm / 2 - 0.6, y + h_mm / 2 + 0.6]
         for x, y in self.dots:
             xs.append(x); ys.append(y)
+        for (x, y), r in self.open_dots:
+            xs += [x - r, x + r]; ys += [y - r, y + r]
         m = 1.5
         return min(xs) - m, min(ys) - m, max(xs) + m, max(ys) + m
 
     def write_emf(self, path):
         ref = user32.GetDC(None)
-        ppm_x = gdi32.GetDeviceCaps(ref, 8) / gdi32.GetDeviceCaps(ref, 4)    # HORZRES / HORZSIZE
-        ppm_y = gdi32.GetDeviceCaps(ref, 10) / gdi32.GetDeviceCaps(ref, 6)   # VERTRES / VERTSIZE
+        ppm_x = gdi32.GetDeviceCaps(ref, 8) / gdi32.GetDeviceCaps(ref, 4)
+        ppm_y = gdi32.GetDeviceCaps(ref, 10) / gdi32.GetDeviceCaps(ref, 6)
         x0, y0, x1, y1 = self.bbox()
-        sc = 8.0   # 内部放大，提高精度
+        sc = 8.0
         def D(p):
             return POINT(int(round((p[0] - x0) * ppm_x * sc)), int(round((y1 - p[1]) * ppm_y * sc)))
         frame = RECT(0, 0, int((x1 - x0) * 100), int((y1 - y0) * 100))
@@ -712,7 +972,30 @@ class Fig:
             gdi32.SelectObject(hdc, old_hp)
             gdi32.DeleteObject(hpen)
 
-        # 3. 主线条（实线/虚线）与点
+        # 2.5 阴影区内标注留白遮罩（halo，在主线条之前绘制以免遮断实线/虚线）
+        if self.hatches or any(lbl[5] for lbl in self.labels):
+            gdi32.SelectObject(hdc, gdi32.GetStockObject(8))   # NULL_PEN
+            for _, cx, cy, w_mm, h_mm, halo_opt in self.labels:
+                if halo_opt is False:
+                    continue
+                r = (cx - w_mm / 2 - 0.2, cy - h_mm / 2 - 0.2, cx + w_mm / 2 + 0.2, cy + h_mm / 2 + 0.2)
+                need_halo = bool(halo_opt) or any(seg_rect_dist(s[0], s[1], r) <= 1e-6 for s in self.hatches)
+                if not need_halo:
+                    continue
+                bg_col = 0xFFFFFF
+                for fpts, fcol in self.fills:
+                    if point_in_poly(cx, cy, fpts):
+                        bg_col = fcol
+                br = gdi32.CreateSolidBrush(bg_col)
+                old_br = gdi32.SelectObject(hdc, br)
+                tl = D((cx - w_mm / 2 - 0.35, cy + h_mm / 2 + 0.25))
+                br_pt = D((cx + w_mm / 2 + 0.35, cy - h_mm / 2 - 0.25))
+                rect_pts = (POINT * 4)(tl, POINT(br_pt.x, tl.y), br_pt, POINT(tl.x, br_pt.y))
+                gdi32.Polygon(hdc, rect_pts, 4)
+                gdi32.SelectObject(hdc, old_br)
+                gdi32.DeleteObject(br)
+
+        # 3. 主线条（实线/虚线）、实心箭头、实心点与空心点
         pen = gdi32.CreatePen(0, max(1, int(round(LINE_W_MM * ppm_x * sc))), 0)
         old = gdi32.SelectObject(hdc, pen)
         gdi32.SelectObject(hdc, gdi32.GetStockObject(5))    # NULL_BRUSH
@@ -721,16 +1004,27 @@ class Fig:
                 arr = (POINT * len(part))(*[D(p) for p in part])
                 gdi32.Polyline(hdc, arr, len(part))
         gdi32.SelectObject(hdc, gdi32.GetStockObject(4))    # BLACK_BRUSH
+        for tri in self.arrowheads:
+            arr = (POINT * 3)(*[D(p) for p in tri])
+            gdi32.Polygon(hdc, arr, 3)
         for p in self.dots:
             c = D(p); r = int(0.45 * ppm_x * sc)
             gdi32.Ellipse(hdc, c.x - r, c.y - r, c.x + r, c.y + r)
+        if self.open_dots:
+            wbr = gdi32.CreateSolidBrush(0xFFFFFF)
+            old_wb = gdi32.SelectObject(hdc, wbr)
+            for p, r_mm in self.open_dots:
+                c = D(p); r_px = max(2, int(round(r_mm * ppm_x * sc)))
+                gdi32.Ellipse(hdc, c.x - r_px, c.y - r_px, c.x + r_px, c.y + r_px)
+            gdi32.SelectObject(hdc, old_wb)
+            gdi32.DeleteObject(wbr)
         gdi32.SelectObject(hdc, old)
         gdi32.DeleteObject(pen)
 
         # 4. 富文本数学标注
         gdi32.SetBkMode(hdc, 1)
         gdi32.SetTextColor(hdc, 0)
-        gdi32.SetTextAlign(hdc, 0)   # TA_LEFT|TA_TOP
+        gdi32.SetTextAlign(hdc, 0)
         fh = int(FONT_MM * ppm_y * sc)
         def mkfont(h, italic, face):
             return gdi32.CreateFontW(-h, 0, 0, 0, 400, int(italic), 0, 0, 1, 0, 0, 5, 0, face)
@@ -841,7 +1135,7 @@ class Fig:
                     gdi32.SelectObject(hdc, old_p)
                     x += wb
 
-        for text, x, y in self.labels:
+        for text, x, y, _, _, _ in self.labels:
             nodes = _parse_tokens(text)
             total_w = measure_nodes(nodes, 1.0)
             c = D((x, y))
@@ -862,7 +1156,7 @@ def to_clipboard(hemf):
     else:
         raise RuntimeError("无法打开剪贴板")
     user32.EmptyClipboard()
-    user32.SetClipboardData(14, copy)   # CF_ENHMETAFILE
+    user32.SetClipboardData(14, copy)
     user32.CloseClipboard()
 
 
@@ -896,9 +1190,6 @@ def _apply_wrap(wrap_mode, main_hwnd):
     if not dlg:
         raise RuntimeError("未弹出容器「属性」对话框或坐标未就绪")
     time.sleep(0.12)
-    # 相对于「属性」对话框左上角的已校准偏移（573x801）：
-    # 左文右图 (wrap=right): 左绕型 (347, 176) + 对齐方式右侧 (459, 415) + 确定 (339, 749)
-    # 左图右文 (wrap=left):  右绕型 (462, 176) + 对齐方式左侧 (276, 415) + 确定 (339, 749)
     if wrap_mode == "right":
         _click_at(r.left + 347, r.top + 176)
         _click_at(r.left + 459, r.top + 415)
@@ -941,11 +1232,9 @@ def paste_into_editer(title=None, wrap="inline"):
     h_scr = user32.GetSystemMetrics(1)
     if wrap in ("right", "left"):
         _apply_wrap(wrap, h)
-        # 环绕后容器仍在绘图模式：避开图形所在侧，单击正文另一侧空白退出容器，再 Ctrl+End 回到文末
         cx = int(w * (0.33 if wrap == "right" else 0.69))
         _click_at(cx, int(h_scr * 0.52))
     else:
-        # 嵌入型：单击正文页右侧空白区一次（严禁双击以免触发缩放）退出活动图形容器
         _click_at(int(w * 0.69), int(h_scr * 0.52))
         time.sleep(0.20)
     for vk, up in ((0x11, 0), (0x23, 0), (0x23, 2), (0x11, 2)):   # Ctrl+End
@@ -961,12 +1250,27 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--paste", action="store_true")
     ap.add_argument("--wrap", choices=["inline", "right", "left"], default="inline")
+    ap.add_argument("--width-mm", type=float, default=None)
+    ap.add_argument("--strict", action="store_true")
     ap.add_argument("--title")
     a = ap.parse_args()
     ctypes.windll.shcore.SetProcessDpiAwareness(2)
     with open(a.spec, encoding="utf-8-sig") as f:
         spec = json.load(f)
-    hemf = Fig(spec).write_emf(a.out)
+    w_mm = a.width_mm
+    if w_mm is None and spec.get("width_mm") is None and a.wrap in ("right", "left"):
+        # 右绕/左绕图默认限制最大宽度为 48mm，避免挤压正文
+        probe = Fig(spec)
+        raw_w = probe.bbox()[2] - probe.bbox()[0]
+        if raw_w > 50.0:
+            w_mm = 48.0
+    fig = Fig(spec, width_mm=w_mm)
+    warns = fig.check_overlaps()
+    for w in warns:
+        print(f"WARN [overlap]: {w}", file=sys.stderr)
+    if a.strict and warns:
+        sys.exit(2)
+    hemf = fig.write_emf(a.out)
     if not hemf:
         sys.exit("EMF 生成失败")
     print("EMF:", a.out)
