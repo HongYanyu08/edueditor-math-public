@@ -71,16 +71,17 @@ function Init-Font {
 }
 function Ensure-BracketsExpanded {
   Ribbon 'formula'
-  if((ColorAt 200 90) -ne 'ffffffff'){
-    Click 42 158
-    Start-Sleep -Milliseconds 160
+  if((ColorAt 200 95) -eq 'fffafafa'){
+    Click 42 172
+    Start-Sleep -Milliseconds 180
   }
 }
 function Ensure-RootsExpanded {
   Ensure-BracketsExpanded
-  if((ColorAt 688 90) -ne 'ffffffff'){
-    Click 625 158
-    Start-Sleep -Milliseconds 160
+  if((ColorAt 636 95) -eq 'fffafafa'){
+    Click 624 172
+    [void][UI]::SetCursorPos(10,12)
+    Start-Sleep -Milliseconds 180
   }
 }
 function Dialog([string]$name) {
