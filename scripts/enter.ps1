@@ -216,7 +216,7 @@ function Render([string]$line,[switch]$Validate,[switch]$MathOnly){
       else {
         MathOn
         $hx = Ensure-LinkExpanded
-        Click ($hx + 46) 168; Start-Sleep -Milliseconds 120
+        Click ($hx + 190) 134; Start-Sleep -Milliseconds 120
         Render $vecBody -MathOnly; Key 9; Start-Sleep -Milliseconds 80
       }
     }
