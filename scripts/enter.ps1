@@ -73,7 +73,7 @@ function Ensure-BracketsExpanded {
   Ribbon 'formula'
   if((ColorAt 200 95) -eq 'fffafafa'){
     Click 42 172
-    Start-Sleep -Milliseconds 180
+    Start-Sleep -Milliseconds 260
   }
 }
 function Ensure-RootsExpanded {
@@ -83,6 +83,43 @@ function Ensure-RootsExpanded {
     [void][UI]::SetCursorPos(10,12)
     Start-Sleep -Milliseconds 180
   }
+}
+function Find-LinkHeaderX {
+  $bmp = [Drawing.Bitmap]::new(1900, 35)
+  $g = [Drawing.Graphics]::FromImage($bmp)
+  try {
+    $g.CopyFromScreen(0, 80, 0, 0, $bmp.Size)
+    for($y=4; $y -lt 30; $y++) {
+      $xs = @()
+      for($x=800; $x -lt 1880; $x++) {
+        $p = $bmp.GetPixel($x, $y)
+        if($p.B -gt 160 -and ($p.B - $p.R) -gt 80 -and $p.G -gt 100) { $xs += $x }
+      }
+      if($xs.Count -ge 25) {
+        $runStart = $xs[0]; $runLen = 1; $maxRun = 1; $maxStart = $xs[0]
+        for($i=1; $i -lt $xs.Count; $i++) {
+          if($xs[$i] -eq $xs[$i-1] + 1) { $runLen++ }
+          else { if($runLen -gt $maxRun){ $maxRun=$runLen; $maxStart=$runStart }; $runStart=$xs[$i]; $runLen=1 }
+        }
+        if($runLen -gt $maxRun){ $maxRun=$runLen; $maxStart=$runStart }
+        if($maxRun -ge 30) { return [int]($maxStart + $maxRun/2) }
+      }
+    }
+    return -1
+  } finally { $g.Dispose(); $bmp.Dispose() }
+}
+function Ensure-LinkExpanded {
+  Ribbon 'formula'
+  $hx = Find-LinkHeaderX
+  if($hx -lt 0){ throw 'Could not locate 连体 panel on Formula ribbon.' }
+  if((ColorAt ($hx + 60) 95) -eq 'fffafafa'){
+    Click $hx 172
+    [void][UI]::SetCursorPos(10,12)
+    Start-Sleep -Milliseconds 200
+    $hx = Find-LinkHeaderX
+    if($hx -lt 0){ throw 'Could not re-locate 连体 panel after expanding.' }
+  }
+  return $hx
 }
 function Dialog([string]$name) {
   for($attempt=0;$attempt -lt 20;$attempt++){
@@ -177,7 +214,9 @@ function Render([string]$line,[switch]$Validate,[switch]$MathOnly){
       $consumed = 4 + $vecBody.Length + 1
       if($Validate){ Render $vecBody -Validate -MathOnly }
       else {
-        MathOn; Key 76 4; Start-Sleep -Milliseconds 100
+        MathOn
+        $hx = Ensure-LinkExpanded
+        Click ($hx + 46) 168; Start-Sleep -Milliseconds 120
         Render $vecBody -MathOnly; Key 9; Start-Sleep -Milliseconds 80
       }
     }
@@ -187,10 +226,19 @@ function Render([string]$line,[switch]$Validate,[switch]$MathOnly){
       if($Validate){ Render $ovBody -Validate -MathOnly }
       else { MathOn; Key 76 4; Start-Sleep -Milliseconds 100; Render $ovBody -MathOnly; Key 9; Start-Sleep -Milliseconds 80 }
     }
+    elseif($remaining.StartsWith('\frac{')){
+      $numerator = Find-BalancedGroup $remaining 5 '{' '}'
+      $afterNum = 6 + $numerator.Length + 1
+      if($afterNum -ge $remaining.Length -or $remaining[$afterNum] -ne '{'){ throw 'Expected {denominator} after \frac{numerator}' }
+      $denominator = Find-BalancedGroup $remaining $afterNum '{' '}'
+      $consumed = $afterNum + $denominator.Length + 2
+      if($Validate){ Render $numerator -Validate -MathOnly; Render $denominator -Validate -MathOnly }
+      else { MathOn; Key 189 2; Start-Sleep -Milliseconds 60; Render $numerator -MathOnly; Key 9; Start-Sleep -Milliseconds 60; Render $denominator -MathOnly; Key 9; Start-Sleep -Milliseconds 70 }
+    }
     elseif($remaining -match '^«([^«»|]+)\|([^«»|]+)»'){
       $consumed=$Matches[0].Length; $numerator=$Matches[1]; $denominator=$Matches[2]
       if($Validate){ Render $numerator -Validate -MathOnly; Render $denominator -Validate -MathOnly }
-      else { MathOn; Key 189 2; Render $numerator -MathOnly; Key 9; Render $denominator -MathOnly; Key 9 }
+      else { MathOn; Key 189 2; Start-Sleep -Milliseconds 60; Render $numerator -MathOnly; Key 9; Start-Sleep -Milliseconds 60; Render $denominator -MathOnly; Key 9; Start-Sleep -Milliseconds 70 }
     }
     elseif($remaining -match '^\^(?:\{([^{}]+)\}|(\d+|[a-zA-Z]))'){
       $consumed=$Matches[0].Length; $power=if($Matches[1]){$Matches[1]}else{$Matches[2]}
@@ -222,7 +270,7 @@ function Render([string]$line,[switch]$Validate,[switch]$MathOnly){
       if(!$delimiters.Count -or $delimiters.Pop() -ne $ch){ throw "Unmatched delimiter '$ch'" }
       if(!$Validate){ MathOn; if($ch -eq ')'){ Key 48 2 } else { Type-Ascii $ch } }
     }
-    elseif($remaining -match "^([A-Za-z0-9=,+\-*/<>']+)"){
+    elseif($remaining -match "^((?:(?!vec\(|overline\()[A-Za-z0-9=,+\-*/<>'])+)"){
       $chunk=$Matches[1]; $consumed=$chunk.Length; if(!$Validate){ MathOn; Type-Ascii $chunk }
     }
     elseif($ch -eq ' '){
@@ -238,7 +286,7 @@ function Render([string]$line,[switch]$Validate,[switch]$MathOnly){
   if($delimiters.Count){ throw "Missing closing delimiter '$($delimiters.Peek())'" }
 }
 $points=@{
-  '≠'=@(97,105);'≡'=@(169,105);'≈'=@(205,105);'±'=@(241,105);'∓'=@(277,105);'⩽'=@(313,105);'⩾'=@(349,105);
+  '≠'=@(133,105);'≡'=@(169,105);'≈'=@(205,105);'±'=@(241,105);'∓'=@(277,105);'⩽'=@(313,105);'⩾'=@(349,105);
   '×'=@(133,179);'÷'=@(169,179);'·'=@(205,179);'∞'=@(277,179);'∝'=@(313,179);'°'=@(97,179);
   '△'=@(504,116);'⊙'=@(576,116);'⊥'=@(685,116);'∥'=@(721,116);'∠'=@(576,168);'∽'=@(685,168);'≌'=@(721,168);
   '∈'=@(839,116);'∉'=@(876,116);'∪'=@(912,116);'∩'=@(948,116);'⊂'=@(1055,116);'⊃'=@(1092,116);'⊆'=@(1127,116);'⊇'=@(839,168);'∅'=@(1127,168);
